@@ -16,24 +16,24 @@
 
 static volatile int keepRunning = 1;
 
-int catcher()
+static int catcher(Display *disp, XErrorEvent *xe)
 {
-    // Display* disp, XErrorEvent* xe
-    // No window
+    (void)disp;
+    (void)xe;
 #ifdef DEBUG
-    printf("=== Catched error ===\n");
-    printf("Catched error : %d\n", xe->type);
-    printf("Catched error : %lu\n", xe->resourceid);
-    printf("Catched error : %lu\n", xe->serial);
-    printf("Catched error : %lu\n", xe->error_code);
-    printf("Catched error : %lu\n", xe->request_code);
-    printf("Catched error : %lu\n", xe->minor_code);
-    printf("=== Catched error ===\n");
+    printf("=== Caught error ===\n");
+    printf("Caught error : %d\n" , xe->type);
+    printf("Caught error : %lu\n", xe->resourceid);
+    printf("Caught error : %lu\n", xe->serial);
+    printf("Caught error : %lu\n", xe->error_code);
+    printf("Caught error : %lu\n", xe->request_code);
+    printf("Caught error : %lu\n", xe->minor_code);
+    printf("=== Caught error ===\n");
 #endif
     return 0;
 }
 
-unsigned char *get_string_property(Display *display, Window *window, char *property_name)
+static unsigned char *get_string_property(Display *display, Window *window, char *property_name)
 {
     Atom actual_type, filter_atom;
     int actual_format, status;
@@ -45,40 +45,39 @@ unsigned char *get_string_property(Display *display, Window *window, char *prope
         &actual_type, &actual_format, &nitems, &bytes_after, &prop);
 
 #ifdef DEBUG
-    if (status != Success) {
-        printf("Catched error : %d\n", status);
-    }
+    if (status != Success) fprintf(stderr, "Catched error : %d\n", status);
 #endif
 
-    if (status == BadWindow)
+    if (status == BadWindow || status != Success)
         return (unsigned char *)""; // window id # 0x%lx does not exists
-    else if (status != Success)
-        return (unsigned char *)""; // XGetWindowProperty failed!
+    // else if (status != Success)
+    //     return (unsigned char *)""; // XGetWindowProperty failed!
     else
         return prop;
 }
 
-long get_long_property(Display *display, Window *window, char *property_name)
+static long get_long_property(Display *display, Window *window, char *property_name)
 {
     unsigned char *prop = get_string_property(display, window, property_name);
-    if (!prop)
-        return -1;
-    if (!strcmp((char *)prop, ""))
-        return -1;
+    if (!prop || !strcmp((char *)prop, "")) return -1;
 
-    long long_property = prop[0] + (prop[1] << 8) + (prop[2] << 16) + (prop[3] << 24);
+    unsigned long long_prop = (unsigned long)prop[0]
+                            | ((unsigned long)prop[1] << 8)
+                            | ((unsigned long)prop[2] << 16)
+                            | ((unsigned long)prop[3] << 24);
     XFree(prop);
-    return long_property;
+    return (long)long_prop;
 }
 
-void SIGINT_handler()
+static void SIGINT_handler(int sig)
 {
-    printf("closing...\n");
+    fprintf(stderr, "closing...\n");
+    (void)sig;
     // -fno-stack-protector
     keepRunning = 0;
 }
 
-void check(unsigned char **var)
+static void check(unsigned char **var)
 {
     if (!*var) {
         XFree(*var);
@@ -90,7 +89,7 @@ int main(void)
 {
     Display *display = XOpenDisplay(NULL);
     Window root = XDefaultRootWindow(display);
-    Window window;
+    Window window = 0;
 
     XSelectInput(display, root, PropertyChangeMask);
 
@@ -127,7 +126,7 @@ int main(void)
         else
             closedir(dir);
         if (chdir(logger_dir))
-            return printf("Folder %s cannot be accessed\n", logger_dir), 0;
+            return fprintf(stderr, "Folder %s cannot be accessed\n", logger_dir), 0;
     }
 
     char *fd_filepath = malloc(sizeof(char) * BUFFER_LEN);
@@ -136,8 +135,8 @@ int main(void)
     sprintf(fd_filepath, "%s.wins", time_sec);
 
     FILE *fd = fopen(fd_filepath, "w");
-    if (fd == NULL) {
-        printf("File couldn't be opened.\nPlease check folder permissions.\n");
+    if (!fd) {
+        fprintf(stderr, "File couldn't be opened.\nPlease check folder permissions.\n");
         goto failure;
     }
 
@@ -151,13 +150,9 @@ int main(void)
     while (keepRunning) {
         XNextEvent(display, &ev);
 
-        if (!keepRunning)
-            break;
-
         // printf("Event Type  : %d\n", ev.type);
 
-        if (ev.type == ButtonPress)
-            continue;
+        if (ev.type == ButtonPress) continue;
 
         if (ev.type == ButtonRelease) {
             name = get_string_property(display, &window, "_NET_WM_NAME");
@@ -176,8 +171,7 @@ int main(void)
             XFree(name);
         }
 
-        if (ev.type == KeyRelease)
-            continue;
+        if (ev.type == KeyRelease) continue;
 
         if (ev.type == KeyPress) {
             // printf("KEY          : %d\n", ev.xkey.type);
@@ -205,24 +199,23 @@ int main(void)
         }
 
         if (ev.type == PropertyNotify) {
-            printf("event : PropertyNotify !\n");
-            char *atom;
-            atom = XGetAtomName(display, ev.xproperty.atom);
-            printf("%s\n", atom);
+            // printf("event : PropertyNotify !\n");
+            char *atom_name = XGetAtomName(display, ev.xproperty.atom);
+            // printf("%s\n", atom);
 
-            if (atom && strcmp("_NET_ACTIVE_WINDOW", atom) == 0) {
+            if (atom_name && strcmp("_NET_ACTIVE_WINDOW", atom_name) == 0) {
                 int status = XGetWindowProperty(display, root, ev.xproperty.atom, 0, 1, False, AnyPropertyType,
                     &type, &format, &items, &bytes_left, &data);
 
                 if (status != Success) {
-                    keepRunning = 0;
-                    printf("XGetWindowProperty Failed !");
+                    fprintf(stderr, "XGetWindowProperty Failed !\n");
+                    XFree(atom_name);
                     break;
                 }
                 if (!items) {
                     XFree(data);
-                    keepRunning = 0;
-                    printf("XGetWindowProperty -> No window ??");
+                    fprintf(stderr, "XGetWindowProperty -> No window ??\n");
+                    XFree(atom_name);
                     break;
                 }
 
@@ -268,14 +261,13 @@ int main(void)
                     XFree(name);
                 }
             }
-            XFree(atom);
+            if (atom_name) XFree(atom_name);
         }
     }
 
 failure:
     printf("closing !\n");
-    if (fd)
-        fclose(fd);
+    if (fd) fclose(fd);
 
     free(fd_filepath);
 
@@ -283,8 +275,8 @@ failure:
     free(proc_path);
 
     XSetErrorHandler(NULL);
-    XFree(&window);
+    // XFree(&window);
     XCloseDisplay(display);
-    // XFree(display);
     printf("closed!\n");
+    return 0;
 }

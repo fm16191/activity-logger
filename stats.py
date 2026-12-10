@@ -193,7 +193,8 @@ def history(data, max_print=None, json_dump=None, stdout_size_max=None):
         print(f"{date}{print_time(item['duration'].total_seconds()):10s}   {exe:8}\t{name}")
 
 
-def data_by_activity_name(data, json_dump=None, stdout_size_max=None):
+def data_by_activity_name(data, count:int=None, json_dump=None, stdout_size_max=None):
+    if count == None: count = 20
     activities = {}
 
     for item in data['data']:
@@ -211,7 +212,7 @@ def data_by_activity_name(data, json_dump=None, stdout_size_max=None):
     print("\n> Window names by time spent on")
     print(f"{C.BOLD}{C.GREEN}{'Times':5}{C.YELLOW}{'        Time'}\t{C.CYAN}{'Window Name'}{C.END}\n")
 
-    for item in activities_by_duration[:20]:
+    for item in activities_by_duration[:count]:
         (name, d) = item
         if stdout_size_max and len(name) > stdout_size_max - 24 - 1:
             name = name[:stdout_size_max - 24 - 1] + "…"
@@ -231,8 +232,7 @@ def get_active_time(data):
             exes[item['exe']]['total_duration'] += item['duration']
             exes[item['exe']]['occurrences'] += 1
 
-    return exes["Shutdown"]['total_duration']
-
+    return exes["Shutdown"]['total_duration'], exes["Desktop"]['total_duration']
 
 def data_by_exe(data, json_dump=None, stdout_size_max=None):
     exes = {}
@@ -313,7 +313,7 @@ if __name__ == "__main__":
         action='store', nargs='*', help='specify input files to be read') # type=argparse.FileType('r')
     parser.add_argument('-l', '--last', nargs=1, metavar="L", type=int, default=[1], # Has to be a list ??
         help='Get the L latests log files')
-    parser.add_argument('--folder', nargs=1, metavar="F", default=["data"],
+    parser.add_argument('--folder', nargs=1, metavar="F", default=[""],
         help='Set folder')
 
     parser.add_argument('-a', '--all', action='store_true', default=False,
@@ -326,7 +326,7 @@ if __name__ == "__main__":
         # required=False,
         # metavar='EXE',
         help='sort logged activities by executable name')
-    parser.add_argument('-w', '--windows', action='store_true', default=False,
+    parser.add_argument('-w', '--windows', nargs='?', type=int, const=20, default=None,
         help='sort logged activities by windows name')
     parser.add_argument('-s', '--longuest-sessions', nargs='?', type=int, const=10, default=None,
         help='sort logged activities by longest time spent on without switching')
@@ -383,10 +383,13 @@ if __name__ == "__main__":
         print(f"Total duration  {C.GREEN}{str(data['end'] - data['start']).split('.')[0]}{C.END}")
     data = add_duration(data, data['end'])
     if len(filenames) > 1:
-        shutdown_time = get_active_time(data)
-        active_time = (data['end'] - data['start'] - shutdown_time)
+        shutdown_time, desktop_time = get_active_time(data)
+        total_time = data['end'] - data['start']
+        logged_time = total_time - shutdown_time
+        active_time = total_time - shutdown_time - desktop_time
         if not args.json:
-            print(f"Active time     {C.GREEN}{str(active_time)[:-7]} {C.RED}[{active_time/(data['end'] - data['start'])*100:2.1f}%]{C.END}")
+            print(f"Logged time     {C.GREEN}{str(logged_time)[:-7]} {C.RED}[{logged_time/total_time*100:2.1f}%]{C.END}")
+            print(f"Active time     {C.GREEN}{str(active_time)[:-7]} {C.RED}[{active_time/total_time*100:2.1f}%]{C.END}")
 
         if args.verbose and not args.json:
             print(f"Files           {len(filenames)}")
@@ -415,7 +418,7 @@ if __name__ == "__main__":
     if args.all or args.exe != False:
         data_by_exe(data, args.json, stdout_size_max)
     if args.all or args.windows != False:
-        data_by_activity_name(data, args.json, stdout_size_max)
+        data_by_activity_name(data, args.windows, args.json, stdout_size_max)
 
     if args.history:
         history(data, args.history, args.json, stdout_size_max)
